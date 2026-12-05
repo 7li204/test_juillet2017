@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Argent de poche</title>
+<style>
+  :root { --bg:#f4f6fb; --card:#fff; --ink:#1f2937; --mute:#6b7280; --pri:#4f46e5; --ok:#059669; --ko:#dc2626; --line:#e5e7eb; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:16px/1.4 system-ui,sans-serif; background:var(--bg); color:var(--ink); }
+  header { background:var(--pri); color:#fff; padding:14px 16px; display:flex; justify-content:space-between; align-items:center; }
+  header h1 { margin:0; font-size:1.2rem; }
+  main { max-width:640px; margin:0 auto; padding:12px; }
+  .card { background:var(--card); border-radius:12px; padding:14px; margin-bottom:12px; box-shadow:0 1px 3px rgba(0,0,0,.08); }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .grow { flex:1; }
+  .bal { font-size:1.8rem; font-weight:700; }
+  .pos { color:var(--ok); } .neg { color:var(--ko); }
+  .mute { color:var(--mute); font-size:.85rem; }
+  input, select, button { font:inherit; padding:9px 10px; border:1px solid var(--line); border-radius:8px; }
+  input, select { width:100%; }
+  button { background:var(--pri); color:#fff; border:0; cursor:pointer; }
+  button.sec { background:#eef0ff; color:var(--pri); }
+  button.del { background:none; color:var(--ko); padding:2px 8px; }
+  h2 { margin:0 0 8px; font-size:1.05rem; }
+  .tabs { display:flex; gap:6px; overflow-x:auto; margin-bottom:12px; }
+  .tab { background:#fff; color:var(--ink); border:1px solid var(--line); white-space:nowrap; }
+  .tab.on { background:var(--pri); color:#fff; }
+  ul { list-style:none; margin:0; padding:0; }
+  li { display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-bottom:1px solid var(--line); gap:8px; }
+  li:last-child { border:0; }
+  label { font-size:.85rem; color:var(--mute); display:block; margin:8px 0 3px; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+</style>
+</head>
+<body>
+<header><h1>💰 Argent de poche</h1><div class="row"><button class="sec" id="exp">Exporter</button><button class="sec" id="imp">Importer</button></div></header>
+<main id="app"></main>
+<input type="file" id="file" accept=".json" hidden>
+
+<script>
+const KEY = 'argent-de-poche-v1';
+let db = JSON.parse(localStorage.getItem(KEY) || 'null') || { kids: [], sel: null };
+const save = () => localStorage.setItem(KEY, JSON.stringify(db));
+const uid = () => Math.random().toString(36).slice(2, 10);
+const eur = n => n.toLocaleString('fr-FR', { style:'currency', currency:'EUR' });
+const ym = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const monthLabel = m => new Date(m + '-01').toLocaleDateString('fr-FR', { month:'long', year:'numeric' });
+
+// Liste des mois entre deux 'YYYY-MM' inclus
+function months(from, to) {
+  const out = []; let [y, m] = from.split('-').map(Number); const [ty, tm] = to.split('-').map(Number);
+  while (y < ty || (y === ty && m <= tm)) { out.push(y + '-' + String(m).padStart(2, '0')); if (++m > 12) { m = 1; y++; } }
+  return out;
+}
+// Montant en vigueur pour un mois donné (dernier changement <= mois)
+function rateFor(kid, m) {
+  let r = 0; for (const x of kid.rates) if (x.from <= m) r = x.amount; return r;
+}
+// Versements automatiques le 1er de chaque mois, du mois de départ au mois courant
+function credits(kid) {
+  return months(kid.start, ym(new Date())).map(m => ({ id:'c' + m, date:m + '-01', label:'Argent de poche ' + monthLabel(m), amount:rateFor(kid, m), auto:true }));
+}
+function entries(kid) {
+  const all = [...credits(kid), ...kid.tx.map(t => ({ ...t, amount: t.type === 'dep' ? -t.amount : t.amount }))];
+  return all.sort((a, b) => b.date.localeCompare(a.date) || (b.auto ? -1 : 1));
+}
+const balance = kid => entries(kid).reduce((s, e) => s + e.amount, 0);
+
+function render() {
+  const app = document.getElementById('app');
+  const kid = db.kids.find(k => k.id === db.sel) || db.kids[0];
+  if (kid) db.sel = kid.id;
+  let h = '<div class="tabs">' + db.kids.map(k => `<button class="tab ${k === kid ? 'on' : ''}" data-sel="${k.id}">${esc(k.name)}</button>`).join('') +
+          '<button class="tab" id="addkid">+ Enfant</button></div>';
+  if (!kid) {
+    h += '<div class="card">Commencez par ajouter un enfant avec le bouton « + Enfant ».</div>';
+  } else {
+    const b = balance(kid), ent = entries(kid);
+    const spent = kid.tx.filter(t => t.type === 'dep').reduce((s, t) => s + t.amount, 0);
+    h += `<div class="card"><div class="mute">Solde de ${esc(kid.name)}</div>
+      <div class="bal ${b < 0 ? 'neg' : 'pos'}">${eur(b)}</div>
+      <div class="mute">Dépensé au total : ${eur(spent)} · Argent de poche : ${eur(rateFor(kid, ym(new Date())))} / mois (versé le 1er)</div></div>
+
+      <div class="card"><h2>Ajouter une dépense</h2>
+      <form id="txform">
+        <div class="grid2"><div><label>Montant (€)</label><input name="amount" type="number" step="0.01" min="0.01" required></div>
+        <div><label>Date</label><input name="date" type="date" value="${new Date().toISOString().slice(0,10)}" required></div></div>
+        <label>Description</label><input name="label" placeholder="Ex : bonbons, jeu, cinéma…" required>
+        <label>Type</label><select name="type"><option value="dep">Dépense (−)</option><option value="rec">Argent reçu en plus (+)</option></select>
+        <div style="margin-top:10px"><button>Ajouter</button></div>
+      </form></div>
+
+      <div class="card"><h2>Paramètres de ${esc(kid.name)}</h2>
+        <form id="rateform"><div class="grid2">
+          <div><label>Argent de poche par mois (€)</label><input name="rate" type="number" step="0.01" min="0" value="${rateFor(kid, ym(new Date()))}" required></div>
+          <div style="align-self:end"><button>Enregistrer</button></div></div>
+          <div class="mute" style="margin-top:6px">Le nouveau montant s'applique à partir du mois en cours ; les mois passés ne changent pas.</div>
+        </form>
+        <div style="margin-top:10px"><button class="sec" id="delkid">Supprimer cet enfant</button></div></div>
+
+      <div class="card"><h2>Historique</h2><ul>` +
+      ent.map(e => `<li><div class="grow"><div>${esc(e.label)}</div><div class="mute">${new Date(e.date).toLocaleDateString('fr-FR')}${e.auto ? ' · automatique' : ''}</div></div>
+        <b class="${e.amount < 0 ? 'neg' : 'pos'}">${e.amount > 0 ? '+' : ''}${eur(e.amount)}</b>
+        ${e.auto ? '' : `<button class="del" data-del="${e.id}" title="Supprimer">✕</button>`}</li>`).join('') + '</ul></div>';
+  }
+  app.innerHTML = h;
+}
+
+document.addEventListener('click', e => {
+  const t = e.target, kid = db.kids.find(k => k.id === db.sel);
+  if (t.dataset.sel) { db.sel = t.dataset.sel; save(); render(); }
+  else if (t.id === 'addkid') {
+    const name = prompt('Prénom de l\'enfant ?'); if (!name) return;
+    const rate = parseFloat((prompt('Argent de poche par mois (€) ?', '10') || '0').replace(',', '.')) || 0;
+    const k = { id:uid(), name:name.trim(), start:ym(new Date()), rates:[{ from:ym(new Date()), amount:rate }], tx:[] };
+    db.kids.push(k); db.sel = k.id; save(); render();
+  }
+  else if (t.id === 'delkid' && kid && confirm('Supprimer ' + kid.name + ' et tout son historique ?')) {
+    db.kids = db.kids.filter(k => k !== kid); db.sel = null; save(); render();
+  }
+  else if (t.dataset.del && kid) { kid.tx = kid.tx.filter(x => x.id !== t.dataset.del); save(); render(); }
+  else if (t.id === 'exp') {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(db, null, 2)], { type:'application/json' }));
+    a.download = 'argent-de-poche.json'; a.click();
+  }
+  else if (t.id === 'imp') document.getElementById('file').click();
+});
+
+document.addEventListener('submit', e => {
+  e.preventDefault();
+  const kid = db.kids.find(k => k.id === db.sel), f = new FormData(e.target);
+  if (e.target.id === 'txform') {
+    kid.tx.push({ id:uid(), date:f.get('date'), label:f.get('label').trim(), amount:parseFloat(f.get('amount')), type:f.get('type') });
+  } else if (e.target.id === 'rateform') {
+    const cur = ym(new Date()), amount = parseFloat(f.get('rate'));
+    kid.rates = kid.rates.filter(r => r.from !== cur); kid.rates.push({ from:cur, amount }); kid.rates.sort((a, b) => a.from.localeCompare(b.from));
+  }
+  save(); render();
+});
+
+document.getElementById('file').addEventListener('change', async e => {
+  try {
+    const d = JSON.parse(await e.target.files[0].text());
+    if (!Array.isArray(d.kids)) throw 0;
+    if (confirm('Remplacer les données actuelles par le fichier importé ?')) { db = d; save(); render(); }
+  } catch { alert('Fichier invalide.'); }
+  e.target.value = '';
+});
+
+render();
+</script>
+</body>
+</html>
